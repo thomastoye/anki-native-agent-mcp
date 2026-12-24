@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: CI
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-gha-cache: enabled
+          use-flakehub: disabled
+      - name: Scan Git history for secrets
+        run: nix shell --inputs-from . nixpkgs#gitleaks --command gitleaks git --redact --log-opts=--all .
+      - name: Lint
+        if: "!cancelled()"
+        run: nix develop --command ruff check .
+      - name: Check formatting
+        if: "!cancelled()"
+        run: nix develop --command ruff format --check .
+      - name: Build Nix package and run tests
+        if: "!cancelled()"
+        run: nix build .#default --print-build-logs --no-link
+      - name: Generate dependency inventory
+        id: inventory
+        if: "!cancelled()"
+        run: |
+          nix develop --command python scripts/audit_requirements.py > "$RUNNER_TEMP/requirements.txt"
+          test -s "$RUNNER_TEMP/requirements.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!cancelled() && steps.inventory.outcome == 'success'"
+        with:
+          name: python-inventory
+          path: ${{ runner.temp }}/requirements.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  audit:
+    name: Dependency audit
+    needs: ci
+    # Run even if CI failed or was skipped for the weekly schedule.
+    if: "!cancelled()"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        if: github.event_name == 'schedule'
+        with:
+          use-gha-cache: enabled
+          use-flakehub: disabled
+      - name: Generate fresh weekly inventory
+        if: github.event_name == 'schedule'
+        run: nix develop --command python scripts/audit_requirements.py > "$RUNNER_TEMP/requirements.txt"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event_name != 'schedule'
+        with:
+          name: python-inventory
+          path: ${{ runner.temp }}
+      - name: Audit Python versions installed by the locked Nix environment
+        run: |
+          test -s "$RUNNER_TEMP/requirements.txt"
+          # pip-api probes pip during import, even with dependency resolution disabled.
+          PIPAPI_PYTHON_LOCATION="$(command -v python3)"
+          export PIPAPI_PYTHON_LOCATION
+          nix shell --inputs-from . nixpkgs#pip-audit --command pip-audit \
+            --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"

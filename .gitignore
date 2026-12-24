@@ -1,0 +1,28 @@
+.venv/
+__pycache__/
+*.pyc
+result
+result-*
+.dev-data/
+.superpowers/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+sync-key
+sync-key.*
+
+# Anki data, exports and runtime state
+*.anki2
+*.anki2-*
+*.anki21
+*.apkg
+*.colpkg
+*.media/
+*.media.db2*
+state/
+backups/
+*.log

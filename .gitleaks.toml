@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+# Fictional preview hash in the force-pull proposal.
+[[allowlists]]
+condition = "AND"
+paths = ['''^docs/proposals/001-sync-force-pull\.md$''']
+regexTarget = "secret"
+regexes = ['''^9f2c1a7e4b03$''']
